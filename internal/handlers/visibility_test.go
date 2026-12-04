@@ -397,3 +397,34 @@ func TestUserFavorites_RespectSubFeatureAccess(t *testing.T) {
 		require.True(t, got["helpful_link"])
 	})
 }
+
+// An admin at an A location, such as Central Office, sees every facility, so
+// they manage content visibility like a department admin. No resident is at
+// an A location, so content can't be made visible there and it isn't offered.
+func TestAdminLocationsInContentVisibility(t *testing.T) {
+	db := newTestDB(t)
+	seedCore(t, db)
+	seedOpenContent(t, db)
+	ts, client := newRouteServer(t, db)
+	officeID := insertID(t, db, `INSERT INTO facilities (name, location_type) VALUES ('Central Office', 'A')`)
+	office := &identity.Claims{UserID: 12, Role: users.FacilityAdmin, FacilityID: officeID, LocationType: users.Admin, FeatureAccess: features.All}
+
+	for _, path := range []string{"/api/libraries/1/facilities", "/api/videos/1/facilities", "/api/helpful-links/facilities/3"} {
+		t.Run(path, func(t *testing.T) {
+			rows := data[[]facilityVisibility](t, expectStatus(t, call(t, ts, client, office, http.MethodGet, path, nil), http.StatusOK))
+			require.NotEmpty(t, rows)
+			for _, row := range rows {
+				require.NotEqual(t, officeID, row.FacilityID, "an A location is offered")
+			}
+			expectStatus(t, call(t, ts, client, office, http.MethodPut, path,
+				map[string]any{"facility_ids": []uint{officeID}, "visibility_status": true}), http.StatusBadRequest)
+			expectStatus(t, call(t, ts, client, office, http.MethodPut, path,
+				map[string]any{"facility_ids": []uint{northID, officeID}, "visibility_status": true}), http.StatusBadRequest)
+			expectStatus(t, call(t, ts, client, office, http.MethodPut, path,
+				map[string]any{"facility_ids": []uint{northID}, "visibility_status": true}), http.StatusOK)
+		})
+	}
+	var atOffice int64
+	require.NoError(t, db.Table("facility_visibility_statuses").Where("facility_id = ?", officeID).Count(&atOffice).Error)
+	require.Zero(t, atOffice)
+}

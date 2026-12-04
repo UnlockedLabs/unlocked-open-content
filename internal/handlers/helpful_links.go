@@ -139,6 +139,9 @@ func (srv *server) handleSetLinkFacilityVisibility(w http.ResponseWriter, r *htt
 	if len(req.FacilityIDs) == 0 {
 		return newBadRequestServiceError(errors.New("facility_ids required"), "facility_ids required")
 	}
+	if err := srv.requireInstitutions(r.Context(), req.FacilityIDs); err != nil {
+		return err
+	}
 	if err := srv.setHelpfulLinkVisibility(&args, id, req.FacilityIDs, req.VisibilityStatus); err != nil {
 		log.add("link_id", id)
 		return newDatabaseServiceError(err)

@@ -34,8 +34,8 @@ const (
 	anyUser accessLevel = iota
 	// admin is any admin: facility, department or system.
 	admin
-	// deptAdmin is department and system admins: the admins who can switch
-	// facility.
+	// deptAdmin is the admins who see every facility: department and system
+	// admins, and admins at an A location such as Central Office.
 	deptAdmin
 )
 
@@ -68,7 +68,7 @@ func guard(rt route) http.Handler {
 	}
 }
 
-// requireDeptAdmin passes department and system admins. Its answer is core's
+// requireDeptAdmin passes admins who see every facility. Its answer is core's
 // route resolver's: plain text, not JSON.
 func requireDeptAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

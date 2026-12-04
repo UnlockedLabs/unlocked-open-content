@@ -136,6 +136,9 @@ func (srv *server) handleSetVideoFacilityVisibility(w http.ResponseWriter, r *ht
 	if len(req.FacilityIDs) == 0 {
 		return newBadRequestServiceError(errors.New("facility_ids required"), "facility_ids required")
 	}
+	if err := srv.requireInstitutions(r.Context(), req.FacilityIDs); err != nil {
+		return err
+	}
 	if err := srv.setVideoVisibility(&args, id, req.FacilityIDs, req.VisibilityStatus); err != nil {
 		log.add("video_id", id)
 		return newDatabaseServiceError(err)

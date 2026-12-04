@@ -278,6 +278,9 @@ func (srv *server) handleSetLibraryFacilityVisibility(w http.ResponseWriter, r *
 	if len(req.FacilityIDs) == 0 {
 		return newBadRequestServiceError(errors.New("facility_ids required"), "facility_ids required")
 	}
+	if err := srv.requireInstitutions(r.Context(), req.FacilityIDs); err != nil {
+		return err
+	}
 	library, err := srv.setLibraryVisibility(&args, id, req.FacilityIDs, req.VisibilityStatus)
 	if err != nil {
 		log.add("library_id", id)

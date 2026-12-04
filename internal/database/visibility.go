@@ -1,6 +1,8 @@
 package database
 
 import (
+	"context"
+
 	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
 	"gorm.io/gorm/clause"
 )
@@ -13,12 +15,23 @@ func (db *DB) getContentFacilityVisibility(args *models.QueryContext, contentID,
 		Joins(`LEFT JOIN facility_visibility_statuses fvs ON fvs.facility_id = f.id
 			AND fvs.content_id = ? AND fvs.open_content_provider_id = ?`,
 			contentID, providerID).
-		Where("f.deleted_at IS NULL").
+		Where("f.deleted_at IS NULL AND f.location_type = 'I'").
 		Order("f.name asc").
 		Scan(&visibilities).Error; err != nil {
 		return nil, newGetRecordsDBError(err, "facility_visibility_statuses")
 	}
 	return visibilities, nil
+}
+
+// CountInstitutions is how many of ids are institutions that aren't deleted.
+func (db *DB) CountInstitutions(ctx context.Context, ids []uint) (int64, error) {
+	var count int64
+	if err := db.WithContext(ctx).Table("facilities").
+		Where("id IN ? AND location_type = 'I' AND deleted_at IS NULL", ids).
+		Count(&count).Error; err != nil {
+		return 0, newGetRecordsDBError(err, "facilities")
+	}
+	return count, nil
 }
 
 func (db *DB) UpsertFacilityVisibilityStatuses(args *models.QueryContext, statuses []models.FacilityVisibilityStatus, visible bool) error {

@@ -98,7 +98,7 @@ func seedCore(t *testing.T, db *database.DB, facilities ...string) {
 	if facilities == nil {
 		facilities = []string{"North", "South"}
 	}
-	require.NoError(t, db.Exec(`CREATE TABLE facilities (id INTEGER PRIMARY KEY, name TEXT NOT NULL, deleted_at DATETIME)`).Error)
+	require.NoError(t, db.Exec(`CREATE TABLE facilities (id INTEGER PRIMARY KEY, name TEXT NOT NULL, location_type TEXT NOT NULL DEFAULT 'I', deleted_at DATETIME)`).Error)
 	for _, name := range append([]string{"Default"}, facilities...) {
 		require.NoError(t, db.Exec(`INSERT INTO facilities (name) VALUES (?)`, name).Error)
 	}
