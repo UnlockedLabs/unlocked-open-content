@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/UnlockedLabs/unlocked-contracts/features"
+	"github.com/UnlockedLabs/unlocked-contracts/permissions"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
 )
 
@@ -299,6 +300,9 @@ func (srv *server) handleToggleFavoriteLibrary(w http.ResponseWriter, r *http.Re
 	var facilityID *uint = nil
 	if userIsAdmin(r) {
 		// an admin toggling this will save the facilityID as a 'featured' library for that facility
+		if !allowed(w, r, permissions.KnowledgeCenter, permissions.Edit) {
+			return nil
+		}
 		facilityID = &claims.FacilityID
 	}
 	library, err := srv.db.GetLibraryByID(libraryID)

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/UnlockedLabs/unlocked-contracts/permissions"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
 	"github.com/sirupsen/logrus"
 )
@@ -193,9 +194,12 @@ func (srv *server) handleFavoriteLink(w http.ResponseWriter, r *http.Request, lo
 	if err != nil {
 		return newInvalidIdServiceError(err, "Invalid id")
 	}
+	// An admin features the link for their facility.
 	facilityID := &claims.FacilityID
 	if !userIsAdmin(r) {
 		facilityID = nil
+	} else if !allowed(w, r, permissions.KnowledgeCenter, permissions.Edit) {
+		return nil
 	}
 	link, err := srv.db.GetLinkFromId(uint(linkID))
 	if err != nil {

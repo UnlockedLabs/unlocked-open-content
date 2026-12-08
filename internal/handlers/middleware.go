@@ -1,19 +1,23 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/UnlockedLabs/unlocked-contracts/features"
+	"github.com/UnlockedLabs/unlocked-contracts/permissions"
 	"github.com/sirupsen/logrus"
 )
 
 // The router puts each route behind the same checks core ran on it before
 // the move (EN-205), in the same order and with the same answers: the login
 // session and CSRF token, then the department admin check, then the admin
-// check, then the route's features.
+// check, then the route's features. An admin route can also name a screen,
+// checked last.
 
 // route is one HTTP route and who may call it.
 type route struct {
@@ -24,6 +28,10 @@ type route struct {
 	// Features turns the route off unless every listed feature is enabled for
 	// the caller.
 	Features []features.Access
+	// Screen and Action, when set, are what the caller's groups must allow.
+	// They work only on admin routes.
+	Screen permissions.Screen
+	Action permissions.Action
 }
 
 // accessLevel is who may call a route.
@@ -51,9 +59,16 @@ func newRouter(routes []route, requireLogin func(http.Handler) http.Handler) htt
 	return securityHeaders(mux)
 }
 
-// guard runs rt's access and feature checks before its handler.
+// guard runs rt's access, feature and screen checks before its handler.
 func guard(rt route) http.Handler {
-	h := requireFeatures(rt.Handler, rt.Features)
+	h := rt.Handler
+	if rt.Screen != "" {
+		if rt.Access == anyUser {
+			panic(fmt.Sprintf("route %q: a screen works only on admin routes", rt.Pattern))
+		}
+		h = requirePermission(rt)
+	}
+	h = requireFeatures(h, rt.Features)
 	switch rt.Access {
 	case anyUser:
 		return h
@@ -86,6 +101,54 @@ func requireDeptAdmin(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// permissionDenied names the permission a caller's groups don't give them,
+// as core and Programs name it.
+type permissionDenied struct {
+	Screen permissions.Screen `json:"screen"`
+	Action permissions.Action `json:"action"`
+}
+
+// requirePermission answers 403 when the caller's groups don't allow rt's
+// action on its screen. An unknown screen or action stops startup instead of
+// going unchecked.
+func requirePermission(rt route) http.Handler {
+	validActions := []permissions.Action{permissions.View, permissions.Add, permissions.Edit, permissions.Delete}
+	if !slices.Contains(permissions.All, rt.Screen) || !slices.Contains(validActions, rt.Action) {
+		panic(fmt.Sprintf("route %q: unknown screen %q or action %q", rt.Pattern, rt.Screen, rt.Action))
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !allowed(w, r, rt.Screen, rt.Action) {
+			return
+		}
+		rt.Handler.ServeHTTP(w, r)
+	})
+}
+
+// allowed reports whether the caller's groups allow action on screen, and
+// answers 403 when they don't.
+func allowed(w http.ResponseWriter, r *http.Request, screen permissions.Screen, action permissions.Action) bool {
+	claims := claimsFrom(r)
+	if claims.Can(screen, action) {
+		return true
+	}
+	logrus.WithFields(logrus.Fields{
+		"handler":     "requirePermission",
+		"method":      r.Method,
+		"path":        r.URL.Path,
+		"screen":      screen,
+		"action":      action,
+		"user_id":     claims.UserID,
+		"facility_id": claims.FacilityID,
+	}).Warn("permission denied")
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	body := resource[permissionDenied]{Message: "You don't have permission to do this", Data: permissionDenied{Screen: screen, Action: action}}
+	if err := json.NewEncoder(w).Encode(body); err != nil {
+		logrus.Error("error writing permission denied response: ", err)
+	}
+	return false
 }
 
 func requireAdmin(next http.Handler) http.Handler {

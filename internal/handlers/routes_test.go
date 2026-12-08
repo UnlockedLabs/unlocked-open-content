@@ -18,6 +18,7 @@ import (
 
 	"github.com/UnlockedLabs/unlocked-contracts/features"
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
+	"github.com/UnlockedLabs/unlocked-contracts/permissions"
 	"github.com/UnlockedLabs/unlocked-contracts/users"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/database"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -380,6 +381,28 @@ func TestRouteAccess(t *testing.T) {
 		{http.MethodPut, "/api/helpful-links/favorite/1", anyUser, []features.Access{features.HelpfulLinks}},
 		{http.MethodGet, "/api/tags", anyUser, nil},
 	}
+	// What each route needs on the Knowledge Center screen. The favorite
+	// routes need Edit only from an admin, for whom they feature.
+	const view, add, edit, del = permissions.View, permissions.Add, permissions.Edit, permissions.Delete
+	actions := map[string]permissions.Action{
+		"PUT /api/libraries/1/favorite":       edit,
+		"PUT /api/libraries/1/toggle":         edit,
+		"GET /api/libraries/1/facilities":     view,
+		"PUT /api/libraries/1/facilities":     edit,
+		"POST /api/videos":                    add,
+		"PUT /api/videos/1/visibility":        edit,
+		"GET /api/videos/1/facilities":        view,
+		"PUT /api/videos/1/facilities":        edit,
+		"DELETE /api/videos/1":                del,
+		"PUT /api/helpful-links":              add,
+		"PATCH /api/helpful-links/1/edit":     edit,
+		"PUT /api/helpful-links/toggle/1":     edit,
+		"DELETE /api/helpful-links/1":         del,
+		"GET /api/helpful-links/facilities/1": view,
+		"PUT /api/helpful-links/facilities/1": edit,
+		"PUT /api/helpful-links/sort":         edit,
+		"PUT /api/helpful-links/favorite/1":   edit,
+	}
 	for _, rt := range routes {
 		t.Run(rt.method+" "+rt.path, func(t *testing.T) {
 			// A department admin passes every role check, so a 401 here is
@@ -388,6 +411,25 @@ func TestRouteAccess(t *testing.T) {
 				resp := call(t, ts, client, withFeatures(deptAdminClaims, f), rt.method, rt.path, map[string]any{})
 				require.Equal(t, http.StatusUnauthorized, resp.status, resp.body)
 				require.Equal(t, "Feature not enabled", message(t, resp))
+			}
+			// With the Knowledge Center screen on, an admin needs its grant.
+			// Every other flag is granted, so the missing one is the reason.
+			allButAction := map[permissions.Action]map[permissions.Screen]permissions.Grant{
+				view: {},
+				add:  {permissions.KnowledgeCenter: {Edit: true, Delete: true}},
+				edit: {permissions.KnowledgeCenter: {Add: true, Delete: true}},
+				del:  {permissions.KnowledgeCenter: {Add: true, Edit: true}},
+			}
+			enforced := *deptAdminClaims
+			enforced.EnforcedScreens = []permissions.Screen{permissions.KnowledgeCenter}
+			action := actions[rt.method+" "+rt.path]
+			enforced.Permissions = allButAction[action]
+			resp := call(t, ts, client, &enforced, rt.method, rt.path, "not an object")
+			if action != "" {
+				require.Equal(t, http.StatusForbidden, resp.status, resp.body)
+				require.Equal(t, permissionDenied{Screen: permissions.KnowledgeCenter, Action: action}, data[permissionDenied](t, resp))
+			} else {
+				require.NotEqual(t, http.StatusForbidden, resp.status, resp.body)
 			}
 			switch rt.access {
 			case anyUser:
