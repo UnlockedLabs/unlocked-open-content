@@ -17,9 +17,9 @@ import (
 // SeedDev fills a local database with sample Open Content data for core's
 // residents: the default helpful links shown at every institution, 25 videos,
 // favorites, and three months of reading and viewing activity, against the
-// videos and whatever libraries the Kiwix scrape has added. It moved from core's dev seeder (`make seed`), which runs it after
-// adding core's facilities and users. Each run adds more; a failed run adds
-// nothing.
+// videos and whatever libraries the Kiwix scrape has added. It moved from
+// core's dev seeder (`make seed`), which runs it after adding core's
+// facilities and users. Each run adds more; a failed run adds nothing.
 func (db *DB) SeedDev(ctx context.Context) error {
 	if err := seedDev(ctx, db.DB, time.Now()); err != nil {
 		return err
