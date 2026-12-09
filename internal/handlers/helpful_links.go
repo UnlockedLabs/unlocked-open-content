@@ -53,7 +53,7 @@ func (srv *server) changeSortOrder(w http.ResponseWriter, r *http.Request, log s
 func (srv *server) handleGetHelpfulLinks(w http.ResponseWriter, r *http.Request, log sLog) error {
 	args := facilityScopedQueryContext(r)
 	onlyVisible := r.URL.Query().Get("visibility") == "true"
-	if !userIsAdmin(r) {
+	if !seesHiddenContent(r) {
 		onlyVisible = true
 	}
 	links, err := srv.db.GetHelpfulLinks(&args, onlyVisible)

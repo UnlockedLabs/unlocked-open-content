@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
+	"github.com/UnlockedLabs/unlocked-contracts/permissions"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
 )
 
@@ -20,6 +21,14 @@ func claimsFrom(r *http.Request) *identity.Claims {
 
 func userIsAdmin(r *http.Request) bool {
 	return claimsFrom(r).IsAdmin()
+}
+
+// seesHiddenContent reports whether the caller may see content hidden at
+// their facility: an admin whose groups allow the Knowledge Center. Any other
+// admin sees what a resident sees.
+func seesHiddenContent(r *http.Request) bool {
+	claims := claimsFrom(r)
+	return claims.IsAdmin() && claims.Can(permissions.KnowledgeCenter, permissions.View)
 }
 
 // getQueryContext resolves the facility scope for a request: a switch-capable

@@ -31,11 +31,11 @@ import (
 func (srv *server) handleIndexLibraries(w http.ResponseWriter, r *http.Request, log sLog) error {
 	args := facilityScopedQueryContext(r)
 	showHidden := "visible"
-	if !userIsAdmin(r) && r.URL.Query().Get("visibility") == "hidden" {
+	if !seesHiddenContent(r) && r.URL.Query().Get("visibility") == "hidden" {
 		return newUnauthorizedServiceError()
-	} else if !userIsAdmin(r) && r.URL.Query().Get("visibility") == "featured" {
+	} else if !seesHiddenContent(r) && r.URL.Query().Get("visibility") == "featured" {
 		showHidden = "featured"
-	} else if userIsAdmin(r) {
+	} else if seesHiddenContent(r) {
 		showHidden = r.URL.Query().Get("visibility")
 	}
 	if len(args.Tags) > 0 {

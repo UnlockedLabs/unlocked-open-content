@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/features"
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
+	"github.com/UnlockedLabs/unlocked-contracts/permissions"
 	"github.com/UnlockedLabs/unlocked-contracts/users"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/database"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
@@ -427,4 +429,77 @@ func TestAdminLocationsInContentVisibility(t *testing.T) {
 	var atOffice int64
 	require.NoError(t, db.Table("facility_visibility_statuses").Where("facility_id = ?", officeID).Count(&atOffice).Error)
 	require.Zero(t, atOffice)
+}
+
+// Content hidden at a facility is listed only for admins whose groups allow
+// the Knowledge Center. Any other admin sees what a resident sees.
+func TestHiddenContentNeedsKnowledgeCenter(t *testing.T) {
+	db := newTestDB(t)
+	seedCore(t, db, "Facility A")
+	ts, client := newRouteServer(t, db)
+
+	kiwixID := insertID(t, db, `INSERT INTO open_content_providers (title, url, currently_enabled) VALUES ('Kiwix', 'http://kiwix', false)`)
+	libraryID := insertID(t, db, `INSERT INTO libraries (open_content_provider_id, title, url) VALUES (?, 'Hidden Library', '/hidden')`, kiwixID)
+	youtubeID := insertID(t, db, `INSERT INTO open_content_providers (title, url, currently_enabled) VALUES ('YouTube', 'http://youtube', false)`)
+	videoID := insertID(t, db, `INSERT INTO videos (open_content_provider_id, title, url, external_id, availability) VALUES (?, 'Hidden Video', '/vid', 'vid1', 'available')`, youtubeID)
+	insertID(t, db, `INSERT INTO open_content_providers (title, url, currently_enabled) VALUES ('HelpfulLinks', 'https://helpful_links', false)`)
+
+	// A new link is visible where it's added, so it's hidden again there.
+	fac := &identity.Claims{UserID: 10, Role: users.FacilityAdmin, FacilityID: facilityA, FeatureAccess: features.All}
+	expectStatus(t, call(t, ts, client, fac, http.MethodPut, "/api/helpful-links",
+		map[string]any{"title": "Khan", "url": "https://khanacademy.org", "description": "learning"}), http.StatusCreated)
+	var linkID uint
+	require.NoError(t, db.Raw(`SELECT id FROM helpful_links WHERE url = ?`, "https://khanacademy.org").Scan(&linkID).Error)
+	expectStatus(t, call(t, ts, client, fac, http.MethodPut, fmt.Sprintf("/api/helpful-links/toggle/%d", linkID), map[string]any{}), http.StatusOK)
+
+	admin := func(grants map[permissions.Screen]permissions.Grant) *identity.Claims {
+		return &identity.Claims{UserID: 11, Role: users.FacilityAdmin, FacilityID: facilityA, FeatureAccess: features.All,
+			EnforcedScreens: []permissions.Screen{permissions.KnowledgeCenter}, Permissions: grants}
+	}
+	withView := admin(map[permissions.Screen]permissions.Grant{permissions.KnowledgeCenter: {}})
+	withoutView := admin(nil)
+
+	type linkList struct {
+		Links []contentListItem `json:"helpful_links"`
+	}
+	// listed reports whether the item with id is in the list at path.
+	listed := func(t *testing.T, c *identity.Claims, path string, links bool, id uint) bool {
+		t.Helper()
+		resp := expectStatus(t, call(t, ts, client, c, http.MethodGet, path, nil), http.StatusOK)
+		var items []contentListItem
+		if links {
+			items = data[linkList](t, resp).Links
+		} else {
+			items = data[[]contentListItem](t, resp)
+		}
+		return slices.ContainsFunc(items, func(item contentListItem) bool { return item.ID == id })
+	}
+
+	lists := []struct {
+		name  string
+		path  string
+		links bool
+		id    uint
+	}{
+		{"all libraries", "/api/libraries?visibility=all", false, libraryID},
+		{"all videos", "/api/videos?visibility=all", false, videoID},
+		{"all helpful links", "/api/helpful-links", true, linkID},
+	}
+	for _, tt := range lists {
+		t.Run(tt.name, func(t *testing.T) {
+			require.True(t, listed(t, withView, tt.path, tt.links, tt.id))
+			require.False(t, listed(t, withoutView, tt.path, tt.links, tt.id))
+		})
+	}
+
+	t.Run("hidden libraries", func(t *testing.T) {
+		require.True(t, listed(t, withView, "/api/libraries?visibility=hidden", false, libraryID))
+		expectStatus(t, call(t, ts, client, withoutView, http.MethodGet, "/api/libraries?visibility=hidden", nil), http.StatusUnauthorized)
+	})
+
+	t.Run("a hidden video", func(t *testing.T) {
+		path := fmt.Sprintf("/api/videos/%d", videoID)
+		expectStatus(t, call(t, ts, client, withView, http.MethodGet, path, nil), http.StatusOK)
+		expectStatus(t, call(t, ts, client, withoutView, http.MethodGet, path, nil), http.StatusForbidden)
+	})
 }
