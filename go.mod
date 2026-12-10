@@ -3,7 +3,7 @@ module github.com/UnlockedLabs/unlocked-open-content
 go 1.26.11
 
 require (
-	github.com/UnlockedLabs/unlocked-contracts v0.6.1-0.20261208022842-dd41346a6942
+	github.com/UnlockedLabs/unlocked-contracts v0.7.0
 	github.com/aws/aws-sdk-go-v2 v1.42.1
 	github.com/aws/aws-sdk-go-v2/config v1.32.7
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.105.0
