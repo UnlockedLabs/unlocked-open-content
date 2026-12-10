@@ -129,7 +129,8 @@ type searchChannel struct {
 
 // A search by library_id must not read a library hidden at the resident's
 // facility (EN-337: search only covers libraries visible at the facility).
-// Admins may still search it, as they may open it.
+// Admins who can view the Knowledge Center may still search it, as they may
+// open it.
 func TestSearchByLibraryIDRespectsFacilityVisibility(t *testing.T) {
 	db := newTestDB(t)
 	seedCore(t, db, "Facility A", "Facility B")
@@ -165,6 +166,12 @@ func TestSearchByLibraryIDRespectsFacilityVisibility(t *testing.T) {
 		before := hits.Load()
 		require.Equal(t, 1, itemCount(search(t, facAdmin)))
 		require.Equal(t, before+1, hits.Load())
+	})
+
+	t.Run("not an admin without Knowledge Center View", func(t *testing.T) {
+		before := hits.Load()
+		require.Zero(t, itemCount(search(t, withoutKnowledgeCenter(facAdmin))))
+		require.Equal(t, before, hits.Load())
 	})
 
 	t.Run("visible at another facility only: still hidden for the resident", func(t *testing.T) {
@@ -477,6 +484,7 @@ func TestBookmarkLibraryPage(t *testing.T) {
 		body := map[string]any{"open_content_provider_id": kiwixID, "name": "x", "content_url": fmt.Sprintf("/api/proxy/libraries/%d/content/hidden/A/Page", hidden)}
 		expectStatus(t, bookmark(resident, hidden, body), http.StatusForbidden)
 		require.Zero(t, favorites(20))
+		expectStatus(t, bookmark(withoutKnowledgeCenter(facAdmin), hidden, body), http.StatusForbidden)
 		expectStatus(t, bookmark(facAdmin, hidden, body), http.StatusOK)
 	})
 

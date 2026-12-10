@@ -78,8 +78,8 @@ func (srv *server) handleBookmarkOpenContent(w http.ResponseWriter, r *http.Requ
 const maxBookmarkURL = 255
 
 // bookmarkLibraryPage bookmarks a page of library id for the caller. The URL
-// must be a page of that library's proxy, and residents can only bookmark a
-// library visible at their facility (admins may open hidden libraries).
+// must be a page of that library's proxy, and the library must be visible at
+// the caller's facility, unless they may see hidden content.
 func (srv *server) bookmarkLibraryPage(w http.ResponseWriter, r *http.Request, id, providerID uint, name, contentURL string) error {
 	prefix := fmt.Sprintf("/api/proxy/libraries/%d", id)
 	rest, ok := strings.CutPrefix(contentURL, prefix)
@@ -88,7 +88,7 @@ func (srv *server) bookmarkLibraryPage(w http.ResponseWriter, r *http.Request, i
 		return newBadRequestServiceError(errors.New("content_url is not a page of this library"), "content_url must be a page of the library")
 	}
 	queryCtx := facilityScopedQueryContext(r)
-	libraries, err := srv.db.GetLibrariesByIDsAndLang(&queryCtx, []int{int(id)}, "eng", !userIsAdmin(r))
+	libraries, err := srv.db.GetLibrariesByIDsAndLang(&queryCtx, []int{int(id)}, "eng", !seesHiddenContent(r))
 	if err != nil {
 		return newDatabaseServiceError(err)
 	}

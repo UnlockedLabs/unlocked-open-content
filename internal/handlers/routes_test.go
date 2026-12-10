@@ -512,6 +512,15 @@ func withFeatures(c *identity.Claims, off ...features.Access) *identity.Claims {
 	return &cp
 }
 
+// withoutKnowledgeCenter is c with the Knowledge Center screen switched on and
+// no grant on it.
+func withoutKnowledgeCenter(c *identity.Claims) *identity.Claims {
+	cp := *c
+	cp.EnforcedScreens = []permissions.Screen{permissions.KnowledgeCenter}
+	cp.Permissions = nil
+	return &cp
+}
+
 // timeKey matches the JSON fields that hold a time that changes every run.
 var timeKey = regexp.MustCompile(`(_at|_ts)$`)
 

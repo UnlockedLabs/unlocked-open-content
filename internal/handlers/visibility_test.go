@@ -106,6 +106,11 @@ func TestLibraryFacilityVisibility(t *testing.T) {
 	})
 
 	t.Run("library list includes visible facility count", func(t *testing.T) {
+		// Only institutions count. On a new site the startup seed can leave
+		// rows at Central Office.
+		officeID := insertID(t, db, `INSERT INTO facilities (name, location_type) VALUES ('Central Office', 'A')`)
+		require.NoError(t, db.Exec(`INSERT INTO facility_visibility_statuses (facility_id, open_content_provider_id, content_id, visibility_status) VALUES (?, ?, ?, true)`,
+			officeID, kiwixID, libraryID).Error)
 		libs := data[[]contentListItem](t, expectStatus(t, call(t, ts, client, dept, http.MethodGet, "/api/libraries?visibility=all", nil), http.StatusOK))
 		require.Len(t, libs, 1)
 		require.Equal(t, 2, libs[0].VisibleFacilityCount)
@@ -431,8 +436,9 @@ func TestAdminLocationsInContentVisibility(t *testing.T) {
 	require.Zero(t, atOffice)
 }
 
-// Content hidden at a facility is listed only for admins whose groups allow
-// the Knowledge Center. Any other admin sees what a resident sees.
+// Content hidden at a facility is listed, and opens by direct link, only for
+// admins whose groups allow the Knowledge Center. Any other admin sees what a
+// resident sees.
 func TestHiddenContentNeedsKnowledgeCenter(t *testing.T) {
 	db := newTestDB(t)
 	seedCore(t, db, "Facility A")
@@ -501,5 +507,20 @@ func TestHiddenContentNeedsKnowledgeCenter(t *testing.T) {
 		path := fmt.Sprintf("/api/videos/%d", videoID)
 		expectStatus(t, call(t, ts, client, withView, http.MethodGet, path, nil), http.StatusOK)
 		expectStatus(t, call(t, ts, client, withoutView, http.MethodGet, path, nil), http.StatusForbidden)
+	})
+
+	t.Run("a hidden video by direct link", func(t *testing.T) {
+		path := fmt.Sprintf("/api/proxy/videos/%d", videoID)
+		expectStatus(t, call(t, ts, client, withView, http.MethodGet, path, nil), http.StatusTemporaryRedirect)
+		expectStatus(t, call(t, ts, client, withoutView, http.MethodGet, path, nil), http.StatusNotFound)
+	})
+
+	t.Run("a hidden library by direct link", func(t *testing.T) {
+		require.NoError(t, db.Exec(`INSERT INTO facility_visibility_statuses (facility_id, open_content_provider_id, content_id, visibility_status) VALUES (?, ?, ?, false)`,
+			facilityA, kiwixID, libraryID).Error)
+		path := fmt.Sprintf("/api/proxy/libraries/%d/", libraryID)
+		const hidden = "Visibility is not enabled"
+		require.NotContains(t, call(t, ts, client, withView, http.MethodGet, path, nil).body, hidden)
+		require.Contains(t, expectStatus(t, call(t, ts, client, withoutView, http.MethodGet, path, nil), http.StatusNotFound).body, hidden)
 	})
 }

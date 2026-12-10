@@ -151,7 +151,7 @@ func (srv *server) handleSearchOpenContent(w http.ResponseWriter, r *http.Reques
 	case !scope.Content:
 		// inside-library results not asked for: Kiwix is not searched
 	case len(libraryIDs) > 0:
-		libraries, err = srv.db.GetLibrariesByIDsAndLang(&queryCtx, libraryIDs, "eng", !userIsAdmin(r))
+		libraries, err = srv.db.GetLibrariesByIDsAndLang(&queryCtx, libraryIDs, "eng", !seesHiddenContent(r))
 	default:
 		libraries, err = srv.db.GetAllLibrariesByLang(&queryCtx, "eng")
 	}

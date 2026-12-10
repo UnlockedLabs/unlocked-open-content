@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
+	"github.com/UnlockedLabs/unlocked-contracts/users"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
 	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
@@ -103,7 +104,7 @@ func seedDev(ctx context.Context, db *gorm.DB, now time.Time) error {
 // link a facility already has a setting for keeps it.
 func showHelpfulLinksAtInstitutions(tx *gorm.DB) error {
 	var institutions []uint
-	if err := tx.Table("facilities").Where("location_type = 'I' AND deleted_at IS NULL").Pluck("id", &institutions).Error; err != nil {
+	if err := tx.Table("facilities").Where("location_type = ? AND deleted_at IS NULL", users.Institution).Pluck("id", &institutions).Error; err != nil {
 		return fmt.Errorf("find institutions: %w", err)
 	}
 	var links []models.HelpfulLink
