@@ -8,17 +8,19 @@ import (
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
+	"github.com/UnlockedLabs/unlocked-contracts/users"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
 	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // SeedDev fills a local database with sample Open Content data for core's
-// residents: 25 videos, favorites, and three months of reading and viewing
-// activity, against the videos and whatever libraries the Kiwix scrape has
-// added. It moved from core's dev seeder (`make seed`), which runs it after
-// adding core's facilities and users. Each run adds more; a failed run adds
-// nothing.
+// residents: the default helpful links shown at every institution, 25 videos,
+// favorites, and three months of reading and viewing activity, against the
+// videos and whatever libraries the Kiwix scrape has added. It moved from
+// core's dev seeder (`make seed`), which runs it after adding core's
+// facilities and users. Each run adds more; a failed run adds nothing.
 func (db *DB) SeedDev(ctx context.Context) error {
 	if err := seedDev(ctx, db.DB, time.Now()); err != nil {
 		return err
@@ -51,6 +53,10 @@ func seedDev(ctx context.Context, db *gorm.DB, now time.Time) error {
 		}
 		if batchUserID != 0 {
 			tx = tx.WithContext(identity.NewContext(ctx, &identity.Claims{UserID: batchUserID}))
+		}
+
+		if err := showHelpfulLinksAtInstitutions(tx); err != nil {
+			return err
 		}
 
 		var youtube models.OpenContentProvider
@@ -90,6 +96,39 @@ func seedDev(ctx context.Context, db *gorm.DB, now time.Time) error {
 		}
 		return nil
 	})
+}
+
+// showHelpfulLinksAtInstitutions shows every helpful link at every
+// institution. Core starts a new site at Central Office, so the startup seed
+// shows them only there, and core's seeder adds the institutions after. A
+// link a facility already has a setting for keeps it.
+func showHelpfulLinksAtInstitutions(tx *gorm.DB) error {
+	var institutions []uint
+	if err := tx.Table("facilities").Where("location_type = ? AND deleted_at IS NULL", users.Institution).Pluck("id", &institutions).Error; err != nil {
+		return fmt.Errorf("find institutions: %w", err)
+	}
+	var links []models.HelpfulLink
+	if err := tx.Where("open_content_provider_id <> 0").Find(&links).Error; err != nil {
+		return fmt.Errorf("find helpful links: %w", err)
+	}
+	var visibility []models.FacilityVisibilityStatus
+	for _, facilityID := range institutions {
+		for _, link := range links {
+			visibility = append(visibility, models.FacilityVisibilityStatus{
+				FacilityID:            facilityID,
+				OpenContentProviderID: link.OpenContentProviderID,
+				ContentID:             link.ID,
+				VisibilityStatus:      true,
+			})
+		}
+	}
+	if len(visibility) == 0 {
+		return nil
+	}
+	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(visibility, 500).Error; err != nil {
+		return fmt.Errorf("show helpful links at institutions: %w", err)
+	}
+	return nil
 }
 
 func sampleVideos(providerID uint, count int) []models.Video {

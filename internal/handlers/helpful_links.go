@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 
+	"github.com/UnlockedLabs/unlocked-contracts/permissions"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
 	"github.com/sirupsen/logrus"
 )
@@ -52,7 +53,7 @@ func (srv *server) changeSortOrder(w http.ResponseWriter, r *http.Request, log s
 func (srv *server) handleGetHelpfulLinks(w http.ResponseWriter, r *http.Request, log sLog) error {
 	args := facilityScopedQueryContext(r)
 	onlyVisible := r.URL.Query().Get("visibility") == "true"
-	if !userIsAdmin(r) {
+	if !seesHiddenContent(r) {
 		onlyVisible = true
 	}
 	links, err := srv.db.GetHelpfulLinks(&args, onlyVisible)
@@ -139,6 +140,9 @@ func (srv *server) handleSetLinkFacilityVisibility(w http.ResponseWriter, r *htt
 	if len(req.FacilityIDs) == 0 {
 		return newBadRequestServiceError(errors.New("facility_ids required"), "facility_ids required")
 	}
+	if err := srv.requireInstitutions(r.Context(), req.FacilityIDs); err != nil {
+		return err
+	}
 	if err := srv.setHelpfulLinkVisibility(&args, id, req.FacilityIDs, req.VisibilityStatus); err != nil {
 		log.add("link_id", id)
 		return newDatabaseServiceError(err)
@@ -190,9 +194,12 @@ func (srv *server) handleFavoriteLink(w http.ResponseWriter, r *http.Request, lo
 	if err != nil {
 		return newInvalidIdServiceError(err, "Invalid id")
 	}
+	// An admin features the link for their facility.
 	facilityID := &claims.FacilityID
 	if !userIsAdmin(r) {
 		facilityID = nil
+	} else if !allowed(w, r, permissions.KnowledgeCenter, permissions.Edit) {
+		return nil
 	}
 	link, err := srv.db.GetLinkFromId(uint(linkID))
 	if err != nil {

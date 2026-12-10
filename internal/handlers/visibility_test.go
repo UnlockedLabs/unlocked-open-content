@@ -4,12 +4,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/features"
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
+	"github.com/UnlockedLabs/unlocked-contracts/permissions"
 	"github.com/UnlockedLabs/unlocked-contracts/users"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/database"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
@@ -104,6 +106,11 @@ func TestLibraryFacilityVisibility(t *testing.T) {
 	})
 
 	t.Run("library list includes visible facility count", func(t *testing.T) {
+		// Only institutions count. On a new site the startup seed can leave
+		// rows at Central Office.
+		officeID := insertID(t, db, `INSERT INTO facilities (name, location_type) VALUES ('Central Office', 'A')`)
+		require.NoError(t, db.Exec(`INSERT INTO facility_visibility_statuses (facility_id, open_content_provider_id, content_id, visibility_status) VALUES (?, ?, ?, true)`,
+			officeID, kiwixID, libraryID).Error)
 		libs := data[[]contentListItem](t, expectStatus(t, call(t, ts, client, dept, http.MethodGet, "/api/libraries?visibility=all", nil), http.StatusOK))
 		require.Len(t, libs, 1)
 		require.Equal(t, 2, libs[0].VisibleFacilityCount)
@@ -395,5 +402,125 @@ func TestUserFavorites_RespectSubFeatureAccess(t *testing.T) {
 		got, _ := favoritesWith(t, all...)
 		require.True(t, got["video"], "the favorite row must survive being filtered out")
 		require.True(t, got["helpful_link"])
+	})
+}
+
+// An admin at an A location, such as Central Office, sees every facility, so
+// they manage content visibility like a department admin. No resident is at
+// an A location, so content can't be made visible there and it isn't offered.
+func TestAdminLocationsInContentVisibility(t *testing.T) {
+	db := newTestDB(t)
+	seedCore(t, db)
+	seedOpenContent(t, db)
+	ts, client := newRouteServer(t, db)
+	officeID := insertID(t, db, `INSERT INTO facilities (name, location_type) VALUES ('Central Office', 'A')`)
+	office := &identity.Claims{UserID: 12, Role: users.FacilityAdmin, FacilityID: officeID, LocationType: users.Admin, FeatureAccess: features.All}
+
+	for _, path := range []string{"/api/libraries/1/facilities", "/api/videos/1/facilities", "/api/helpful-links/facilities/3"} {
+		t.Run(path, func(t *testing.T) {
+			rows := data[[]facilityVisibility](t, expectStatus(t, call(t, ts, client, office, http.MethodGet, path, nil), http.StatusOK))
+			require.NotEmpty(t, rows)
+			for _, row := range rows {
+				require.NotEqual(t, officeID, row.FacilityID, "an A location is offered")
+			}
+			expectStatus(t, call(t, ts, client, office, http.MethodPut, path,
+				map[string]any{"facility_ids": []uint{officeID}, "visibility_status": true}), http.StatusBadRequest)
+			expectStatus(t, call(t, ts, client, office, http.MethodPut, path,
+				map[string]any{"facility_ids": []uint{northID, officeID}, "visibility_status": true}), http.StatusBadRequest)
+			expectStatus(t, call(t, ts, client, office, http.MethodPut, path,
+				map[string]any{"facility_ids": []uint{northID}, "visibility_status": true}), http.StatusOK)
+		})
+	}
+	var atOffice int64
+	require.NoError(t, db.Table("facility_visibility_statuses").Where("facility_id = ?", officeID).Count(&atOffice).Error)
+	require.Zero(t, atOffice)
+}
+
+// Content hidden at a facility is listed, and opens by direct link, only for
+// admins whose groups allow the Knowledge Center. Any other admin sees what a
+// resident sees.
+func TestHiddenContentNeedsKnowledgeCenter(t *testing.T) {
+	db := newTestDB(t)
+	seedCore(t, db, "Facility A")
+	ts, client := newRouteServer(t, db)
+
+	kiwixID := insertID(t, db, `INSERT INTO open_content_providers (title, url, currently_enabled) VALUES ('Kiwix', 'http://kiwix', false)`)
+	libraryID := insertID(t, db, `INSERT INTO libraries (open_content_provider_id, title, url) VALUES (?, 'Hidden Library', '/hidden')`, kiwixID)
+	youtubeID := insertID(t, db, `INSERT INTO open_content_providers (title, url, currently_enabled) VALUES ('YouTube', 'http://youtube', false)`)
+	videoID := insertID(t, db, `INSERT INTO videos (open_content_provider_id, title, url, external_id, availability) VALUES (?, 'Hidden Video', '/vid', 'vid1', 'available')`, youtubeID)
+	insertID(t, db, `INSERT INTO open_content_providers (title, url, currently_enabled) VALUES ('HelpfulLinks', 'https://helpful_links', false)`)
+
+	// A new link is visible where it's added, so it's hidden again there.
+	fac := &identity.Claims{UserID: 10, Role: users.FacilityAdmin, FacilityID: facilityA, FeatureAccess: features.All}
+	expectStatus(t, call(t, ts, client, fac, http.MethodPut, "/api/helpful-links",
+		map[string]any{"title": "Khan", "url": "https://khanacademy.org", "description": "learning"}), http.StatusCreated)
+	var linkID uint
+	require.NoError(t, db.Raw(`SELECT id FROM helpful_links WHERE url = ?`, "https://khanacademy.org").Scan(&linkID).Error)
+	expectStatus(t, call(t, ts, client, fac, http.MethodPut, fmt.Sprintf("/api/helpful-links/toggle/%d", linkID), map[string]any{}), http.StatusOK)
+
+	admin := func(grants map[permissions.Screen]permissions.Grant) *identity.Claims {
+		return &identity.Claims{UserID: 11, Role: users.FacilityAdmin, FacilityID: facilityA, FeatureAccess: features.All,
+			EnforcedScreens: []permissions.Screen{permissions.KnowledgeCenter}, Permissions: grants}
+	}
+	withView := admin(map[permissions.Screen]permissions.Grant{permissions.KnowledgeCenter: {}})
+	withoutView := admin(nil)
+
+	type linkList struct {
+		Links []contentListItem `json:"helpful_links"`
+	}
+	// listed reports whether the item with id is in the list at path.
+	listed := func(t *testing.T, c *identity.Claims, path string, links bool, id uint) bool {
+		t.Helper()
+		resp := expectStatus(t, call(t, ts, client, c, http.MethodGet, path, nil), http.StatusOK)
+		var items []contentListItem
+		if links {
+			items = data[linkList](t, resp).Links
+		} else {
+			items = data[[]contentListItem](t, resp)
+		}
+		return slices.ContainsFunc(items, func(item contentListItem) bool { return item.ID == id })
+	}
+
+	lists := []struct {
+		name  string
+		path  string
+		links bool
+		id    uint
+	}{
+		{"all libraries", "/api/libraries?visibility=all", false, libraryID},
+		{"all videos", "/api/videos?visibility=all", false, videoID},
+		{"all helpful links", "/api/helpful-links", true, linkID},
+	}
+	for _, tt := range lists {
+		t.Run(tt.name, func(t *testing.T) {
+			require.True(t, listed(t, withView, tt.path, tt.links, tt.id))
+			require.False(t, listed(t, withoutView, tt.path, tt.links, tt.id))
+		})
+	}
+
+	t.Run("hidden libraries", func(t *testing.T) {
+		require.True(t, listed(t, withView, "/api/libraries?visibility=hidden", false, libraryID))
+		expectStatus(t, call(t, ts, client, withoutView, http.MethodGet, "/api/libraries?visibility=hidden", nil), http.StatusUnauthorized)
+	})
+
+	t.Run("a hidden video", func(t *testing.T) {
+		path := fmt.Sprintf("/api/videos/%d", videoID)
+		expectStatus(t, call(t, ts, client, withView, http.MethodGet, path, nil), http.StatusOK)
+		expectStatus(t, call(t, ts, client, withoutView, http.MethodGet, path, nil), http.StatusForbidden)
+	})
+
+	t.Run("a hidden video by direct link", func(t *testing.T) {
+		path := fmt.Sprintf("/api/proxy/videos/%d", videoID)
+		expectStatus(t, call(t, ts, client, withView, http.MethodGet, path, nil), http.StatusTemporaryRedirect)
+		expectStatus(t, call(t, ts, client, withoutView, http.MethodGet, path, nil), http.StatusNotFound)
+	})
+
+	t.Run("a hidden library by direct link", func(t *testing.T) {
+		require.NoError(t, db.Exec(`INSERT INTO facility_visibility_statuses (facility_id, open_content_provider_id, content_id, visibility_status) VALUES (?, ?, ?, false)`,
+			facilityA, kiwixID, libraryID).Error)
+		path := fmt.Sprintf("/api/proxy/libraries/%d/", libraryID)
+		const hidden = "Visibility is not enabled"
+		require.NotContains(t, call(t, ts, client, withView, http.MethodGet, path, nil).body, hidden)
+		require.Contains(t, expectStatus(t, call(t, ts, client, withoutView, http.MethodGet, path, nil), http.StatusNotFound).body, hidden)
 	})
 }

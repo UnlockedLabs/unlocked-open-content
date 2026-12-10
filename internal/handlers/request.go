@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/UnlockedLabs/unlocked-contracts/identity"
+	"github.com/UnlockedLabs/unlocked-contracts/permissions"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
 )
 
@@ -22,10 +23,18 @@ func userIsAdmin(r *http.Request) bool {
 	return claimsFrom(r).IsAdmin()
 }
 
-// getQueryContext resolves the facility scope for a request: a switch-capable
-// admin (sysadmin/dept admin) gets the ?facility_id they're viewing, or 0
-// (statewide) when none is selected; a facility admin is always pinned to their
-// own facility. The user is always the caller, so no one can read another
+// seesHiddenContent reports whether the caller may see content hidden at
+// their facility: an admin whose groups allow the Knowledge Center. Any other
+// admin sees what a resident sees.
+func seesHiddenContent(r *http.Request) bool {
+	claims := claimsFrom(r)
+	return claims.IsAdmin() && claims.Can(permissions.KnowledgeCenter, permissions.View)
+}
+
+// getQueryContext resolves the facility scope for a request: an admin who sees
+// every facility (system or department admin, or an admin at an A location)
+// gets the ?facility_id they're viewing, or 0 (statewide) when none is
+// selected; an institution admin is always pinned to their own facility. The user is always the caller, so no one can read another
 // user's favorites.
 func getQueryContext(r *http.Request) models.QueryContext {
 	var facilityID uint

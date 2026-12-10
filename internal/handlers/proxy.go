@@ -58,7 +58,7 @@ func (srv *server) videoProxyMiddleware(next http.Handler) http.Handler {
 			http.Redirect(w, r, authCallbackRoute, http.StatusSeeOther)
 			return
 		}
-		video, err := srv.db.FindVideoProxy(r.PathValue("id"), user.FacilityID, user.IsAdmin())
+		video, err := srv.db.FindVideoProxy(r.PathValue("id"), user.FacilityID, seesHiddenContent(r))
 		if err != nil {
 			errorResponse(w, http.StatusNotFound, "Video not found, is not available or visibility is not enabled")
 			return
@@ -81,7 +81,7 @@ func (srv *server) libraryProxyMiddleware(next http.Handler) http.Handler {
 			errorResponse(w, http.StatusNotFound, "Library not found.")
 			return
 		}
-		if !user.IsAdmin() && !proxyParams.VisibilityStatus {
+		if !seesHiddenContent(r) && !proxyParams.VisibilityStatus {
 			errorResponse(w, http.StatusNotFound, "Visibility is not enabled")
 			return
 		}
