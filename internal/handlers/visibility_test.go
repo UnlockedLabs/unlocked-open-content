@@ -516,11 +516,16 @@ func TestHiddenContentNeedsKnowledgeCenter(t *testing.T) {
 	})
 
 	t.Run("a hidden library by direct link", func(t *testing.T) {
+		kiwix := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("library page"))
+		}))
+		t.Cleanup(kiwix.Close)
+		t.Setenv("PROXY_SCHEME_OVERRIDE", "true")
+		require.NoError(t, db.Exec(`UPDATE open_content_providers SET url = ? WHERE id = ?`, kiwix.URL, kiwixID).Error)
 		require.NoError(t, db.Exec(`INSERT INTO facility_visibility_statuses (facility_id, open_content_provider_id, content_id, visibility_status) VALUES (?, ?, ?, false)`,
 			facilityA, kiwixID, libraryID).Error)
 		path := fmt.Sprintf("/api/proxy/libraries/%d/", libraryID)
-		const hidden = "Visibility is not enabled"
-		require.NotContains(t, call(t, ts, client, withView, http.MethodGet, path, nil).body, hidden)
-		require.Contains(t, expectStatus(t, call(t, ts, client, withoutView, http.MethodGet, path, nil), http.StatusNotFound).body, hidden)
+		require.Equal(t, "library page", expectStatus(t, call(t, ts, client, withView, http.MethodGet, path, nil), http.StatusOK).body)
+		require.Contains(t, expectStatus(t, call(t, ts, client, withoutView, http.MethodGet, path, nil), http.StatusNotFound).body, "Visibility is not enabled")
 	})
 }
