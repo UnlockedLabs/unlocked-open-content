@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/UnlockedLabs/unlocked-open-content/compare/v0.2.0...v0.3.0) (2026-12-14)
+
+
+### Features
+
+* **permissions:** check the Knowledge Center screen and keep content visibility at institutions (EN-225) ([#9](https://github.com/UnlockedLabs/unlocked-open-content/issues/9)) ([83d7479](https://github.com/UnlockedLabs/unlocked-open-content/commit/83d7479fd6a4536b88f60f95105964dfcb816b26))
+
 ## [0.2.0](https://github.com/UnlockedLabs/unlocked-open-content/compare/v0.1.0...v0.2.0) (2026-11-24)
 
 
