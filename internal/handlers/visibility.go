@@ -1,6 +1,12 @@
 package handlers
 
-import "github.com/UnlockedLabs/unlocked-open-content/internal/models"
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
+)
 
 type setFacilityVisibilityRequest struct {
 	FacilityIDs      []uint `json:"facility_ids"`
@@ -36,6 +42,22 @@ func (srv *server) setLibraryVisibility(args *models.QueryContext, id int, facil
 	}
 	library.VisibilityStatus = visible
 	return library, nil
+}
+
+// requireInstitutions refuses any facility that isn't an institution: no
+// resident is at an A location, such as Central Office, to see content there.
+func (srv *server) requireInstitutions(ctx context.Context, facilityIDs []uint) error {
+	ids := slices.Clone(facilityIDs)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	count, err := srv.db.CountInstitutions(ctx, ids)
+	if err != nil {
+		return newDatabaseServiceError(err)
+	}
+	if count != int64(len(ids)) {
+		return newBadRequestServiceError(errors.New("facility is not an institution"), "Content can only be shown at institutions")
+	}
+	return nil
 }
 
 // buildVisibilityStatuses is one status for each facility, without duplicates.

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/UnlockedLabs/unlocked-contracts/features"
+	"github.com/UnlockedLabs/unlocked-contracts/permissions"
 	"github.com/UnlockedLabs/unlocked-open-content/internal/models"
 )
 
@@ -30,11 +31,11 @@ import (
 func (srv *server) handleIndexLibraries(w http.ResponseWriter, r *http.Request, log sLog) error {
 	args := facilityScopedQueryContext(r)
 	showHidden := "visible"
-	if !userIsAdmin(r) && r.URL.Query().Get("visibility") == "hidden" {
+	if !seesHiddenContent(r) && r.URL.Query().Get("visibility") == "hidden" {
 		return newUnauthorizedServiceError()
-	} else if !userIsAdmin(r) && r.URL.Query().Get("visibility") == "featured" {
+	} else if !seesHiddenContent(r) && r.URL.Query().Get("visibility") == "featured" {
 		showHidden = "featured"
-	} else if userIsAdmin(r) {
+	} else if seesHiddenContent(r) {
 		showHidden = r.URL.Query().Get("visibility")
 	}
 	if len(args.Tags) > 0 {
@@ -150,7 +151,7 @@ func (srv *server) handleSearchOpenContent(w http.ResponseWriter, r *http.Reques
 	case !scope.Content:
 		// inside-library results not asked for: Kiwix is not searched
 	case len(libraryIDs) > 0:
-		libraries, err = srv.db.GetLibrariesByIDsAndLang(&queryCtx, libraryIDs, "eng", !userIsAdmin(r))
+		libraries, err = srv.db.GetLibrariesByIDsAndLang(&queryCtx, libraryIDs, "eng", !seesHiddenContent(r))
 	default:
 		libraries, err = srv.db.GetAllLibrariesByLang(&queryCtx, "eng")
 	}
@@ -278,6 +279,9 @@ func (srv *server) handleSetLibraryFacilityVisibility(w http.ResponseWriter, r *
 	if len(req.FacilityIDs) == 0 {
 		return newBadRequestServiceError(errors.New("facility_ids required"), "facility_ids required")
 	}
+	if err := srv.requireInstitutions(r.Context(), req.FacilityIDs); err != nil {
+		return err
+	}
 	library, err := srv.setLibraryVisibility(&args, id, req.FacilityIDs, req.VisibilityStatus)
 	if err != nil {
 		log.add("library_id", id)
@@ -296,6 +300,9 @@ func (srv *server) handleToggleFavoriteLibrary(w http.ResponseWriter, r *http.Re
 	var facilityID *uint = nil
 	if userIsAdmin(r) {
 		// an admin toggling this will save the facilityID as a 'featured' library for that facility
+		if !allowed(w, r, permissions.KnowledgeCenter, permissions.Edit) {
+			return nil
+		}
 		facilityID = &claims.FacilityID
 	}
 	library, err := srv.db.GetLibraryByID(libraryID)

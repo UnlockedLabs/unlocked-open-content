@@ -12,10 +12,8 @@ import (
 )
 
 func (srv *server) handleGetVideos(w http.ResponseWriter, r *http.Request, log sLog) error {
-	user := claimsFrom(r)
 	visibility := r.URL.Query().Get("visibility")
-
-	if !user.IsAdmin() {
+	if !seesHiddenContent(r) {
 		visibility = "visible"
 	}
 	args := facilityScopedQueryContext(r)
@@ -36,7 +34,7 @@ func (srv *server) handleGetVideoById(w http.ResponseWriter, r *http.Request, lo
 	if err != nil {
 		return newInternalServerServiceError(err, "error fetching video")
 	}
-	if !user.IsAdmin() && !video.VisibilityStatus || video.Availability != models.VideoAvailable {
+	if !seesHiddenContent(r) && !video.VisibilityStatus || video.Availability != models.VideoAvailable {
 		return newForbiddenServiceError(errors.New("video not visible"), "you are not authorized to view this content")
 	}
 	videoViewerUrl := fmt.Sprintf("/viewer/videos/%d", video.ID)
@@ -135,6 +133,9 @@ func (srv *server) handleSetVideoFacilityVisibility(w http.ResponseWriter, r *ht
 	}
 	if len(req.FacilityIDs) == 0 {
 		return newBadRequestServiceError(errors.New("facility_ids required"), "facility_ids required")
+	}
+	if err := srv.requireInstitutions(r.Context(), req.FacilityIDs); err != nil {
+		return err
 	}
 	if err := srv.setVideoVisibility(&args, id, req.FacilityIDs, req.VisibilityStatus); err != nil {
 		log.add("video_id", id)
