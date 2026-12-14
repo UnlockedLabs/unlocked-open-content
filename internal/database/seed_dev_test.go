@@ -11,7 +11,8 @@ import (
 )
 
 // The sample data is for core's residents only, every row points at content
-// that exists, and the helpful links show at every institution.
+// that exists, the default helpful links show at every institution, and a link
+// an admin added stays where they showed it.
 func TestSeedDev(t *testing.T) {
 	db := newTestDB(t)
 	require.NoError(t, db.Exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL, role TEXT NOT NULL, facility_id INTEGER, deleted_at DATETIME)`).Error)
@@ -30,12 +31,15 @@ func TestSeedDev(t *testing.T) {
 	require.NoError(t, db.Exec(`UPDATE users SET deleted_at = CURRENT_TIMESTAMP WHERE id = 3`).Error)
 	require.NoError(t, db.Create(&models.Library{OpenContentProviderID: 1, ExternalID: models.StringPtr("lib-1"), Title: "Algebra", Url: "/content/algebra"}).Error)
 	links := []models.HelpfulLink{
-		{Title: "Legal Aid", Url: "https://legal.example.com", OpenContentProviderID: 1},
-		{Title: "Job Board", Url: "https://jobs.example.com", OpenContentProviderID: 1},
+		{Title: "Unlocked Labs", Url: "https://unlockedlabs.org", OpenContentProviderID: 1},
+		{Title: "Google", Url: "https://www.google.com", OpenContentProviderID: 1},
 	}
 	require.NoError(t, db.Create(&links).Error)
+	custom := models.HelpfulLink{Title: "Job Board", Url: "https://jobs.example.com", OpenContentProviderID: 1}
+	require.NoError(t, db.Create(&custom).Error)
 	require.NoError(t, db.Create(&models.FacilityVisibilityStatus{FacilityID: 1, OpenContentProviderID: 1, ContentID: links[0].ID, VisibilityStatus: true}).Error)
 	require.NoError(t, db.Create(&models.FacilityVisibilityStatus{FacilityID: 3, OpenContentProviderID: 1, ContentID: links[1].ID, VisibilityStatus: false}).Error)
+	require.NoError(t, db.Create(&models.FacilityVisibilityStatus{FacilityID: 3, OpenContentProviderID: 1, ContentID: custom.ID, VisibilityStatus: true}).Error)
 
 	// A failure partway through adds nothing.
 	require.NoError(t, db.Migrator().RenameTable("open_content_favorites", "favorites_away"))
@@ -82,9 +86,11 @@ func TestSeedDev(t *testing.T) {
 		}
 		assert.Nil(t, shown(4, link.ID), "a deleted institution gets nothing")
 	}
-	assert.True(t, *shown(3, links[0].ID), "Potosi shows Legal Aid")
+	assert.True(t, *shown(3, links[0].ID), "Potosi shows Unlocked Labs")
 	assert.False(t, *shown(3, links[1].ID), "Potosi keeps its own setting")
 	assert.Nil(t, shown(1, links[1].ID), "Central Office isn't an institution")
+	assert.Nil(t, shown(2, custom.ID), "BCF doesn't get the link shown only at Potosi")
+	assert.True(t, *shown(3, custom.ID), "Potosi keeps showing it")
 
 	var activity []models.OpenContentActivity
 	require.NoError(t, db.Find(&activity).Error)

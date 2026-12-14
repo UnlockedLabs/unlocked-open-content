@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -98,17 +99,26 @@ func seedDev(ctx context.Context, db *gorm.DB, now time.Time) error {
 	})
 }
 
-// showHelpfulLinksAtInstitutions shows every helpful link at every
+// showHelpfulLinksAtInstitutions shows the default helpful links at every
 // institution. Core starts a new site at Central Office, so the startup seed
 // shows them only there, and core's seeder adds the institutions after. A
-// link a facility already has a setting for keeps it.
+// link a facility already has a setting for keeps it, and a link an admin
+// added stays where they showed it.
 func showHelpfulLinksAtInstitutions(tx *gorm.DB) error {
 	var institutions []uint
 	if err := tx.Table("facilities").Where("location_type = ? AND deleted_at IS NULL", users.Institution).Pluck("id", &institutions).Error; err != nil {
 		return fmt.Errorf("find institutions: %w", err)
 	}
+	var defaults []models.HelpfulLink
+	if err := json.Unmarshal([]byte(defaultLeftMenuLinks), &defaults); err != nil {
+		return fmt.Errorf("read default left menu links: %w", err)
+	}
+	urls := make([]string, len(defaults))
+	for i, link := range defaults {
+		urls[i] = link.Url
+	}
 	var links []models.HelpfulLink
-	if err := tx.Where("open_content_provider_id <> 0").Find(&links).Error; err != nil {
+	if err := tx.Where("open_content_provider_id <> 0 AND url IN ?", urls).Find(&links).Error; err != nil {
 		return fmt.Errorf("find helpful links: %w", err)
 	}
 	var visibility []models.FacilityVisibilityStatus
